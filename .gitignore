@@ -45,3 +45,10 @@ htmlcov/
 
 # Jarvis 本地工具缓存
 .jarvis/
+
+# Reversa
+.reversa/config.user.toml
+_reversa_sdd/
+.agents
+.reversa
+
