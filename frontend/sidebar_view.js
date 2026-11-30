@@ -125,30 +125,28 @@ function fmtDateStr(d) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-// 计算日程视图的截止日期闭区间 [from, to]（YYYY-MM-DD）；"none" 返回 null。
-// - today：今天 ~ 今天
-// - week：本周一 ~ 本周日（自然周，周一为起点）
-// - month：本月 1 号 ~ 本月最后一天
-function scheduleRange(view) {
+// 计算日程视图的截止日期上界（YYYY-MM-DD）；"none" 返回 null。
+// 口径为「累计」：截止日期 <= 上界即命中（含此前所有逾期任务）。
+// - today：今天
+// - week：本周日（自然周，周一为起点）
+// - month：本月最后一天
+function scheduleDueLimit(view) {
   const now = new Date();
   if (view === "today") {
-    const t = fmtDateStr(now);
-    return { from: t, to: t };
+    return fmtDateStr(now);
   }
   if (view === "week") {
     const dow = (now.getDay() + 6) % 7; // 周一=0 … 周日=6
-    const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - dow);
     const sunday = new Date(
       now.getFullYear(),
       now.getMonth(),
       now.getDate() - dow + 6,
     );
-    return { from: fmtDateStr(monday), to: fmtDateStr(sunday) };
+    return fmtDateStr(sunday);
   }
   if (view === "month") {
-    const first = new Date(now.getFullYear(), now.getMonth(), 1);
     const last = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-    return { from: fmtDateStr(first), to: fmtDateStr(last) };
+    return fmtDateStr(last);
   }
   return null;
 }
@@ -249,7 +247,7 @@ export default {
       // 模糊搜索关键词（空表示不过滤）
       searchQuery: "",
       // 日程视图：none 全部 / today 今日 / week 本周 / month 本月
-      // 日程视图仅显示截止日期落在对应区间内、且未完成的任务
+      // 日程视图仅显示截止日期在对应上界及之前（含逾期）、且未完成的任务
       scheduleView: "none",
       // 日程计算用的当天日期（YYYY-MM-DD），每次刷新时更新
       todayDate: todayStr(),
@@ -279,22 +277,23 @@ export default {
     childrenMap() {
       return buildChildrenMap(this.tasks);
     },
-    // 当前日程视图的截止日期闭区间 [from, to]；"none" 时为 null（不按日期过滤）
-    scheduleBounds() {
+    // 当前日程视图的截止日期上界（YYYY-MM-DD）；"none" 时为 null（不按日期过滤）
+    scheduleLimit() {
       // 依赖 todayDate 以便跨天/刷新时重算
       void this.todayDate;
-      return scheduleRange(this.scheduleView);
+      return scheduleDueLimit(this.scheduleView);
     },
-    // 日程任务：截止日期落在当前日程区间内、且未完成（pending/running）的任务，
-    // 按期望完成时间升序（越早越靠前）。日程视图开启时列表只展示这些任务。
+    // 日程任务：截止日期 <= 当前日程上界、且未完成（pending/running）的任务
+    // （累计口径：含此前所有逾期任务），按期望完成时间升序（越早越靠前）。
+    // 日程视图开启时列表只展示这些任务。
     scheduleTasks() {
-      const bounds = this.scheduleBounds;
-      if (!bounds) return [];
+      const limit = this.scheduleLimit;
+      if (!limit) return [];
       return this.tasks
         .filter((t) => {
           if (t.status !== "pending" && t.status !== "running") return false;
           const due = (t.due_date || "").trim().slice(0, 10);
-          return due && due >= bounds.from && due <= bounds.to;
+          return due && due <= limit;
         })
         .sort((a, b) => {
           const da = (a.due_date || "").trim().slice(0, 10);
@@ -1335,7 +1334,7 @@ export default {
             { key: 'week', label: '本周' },
             { key: 'month', label: '本月' },
           ]" :key="sv.key" @click="setScheduleView(sv.key)"
-          :title="scheduleView === sv.key ? '显示全部任务' : '仅显示截止日期在' + sv.label + '、且未完成的任务'"
+          :title="scheduleView === sv.key ? '显示全部任务' : '仅显示截止日期在' + sv.label + '及之前、且未完成的任务'"
           :style="scheduleView === sv.key
             ? { padding: '4px 10px', background: '#d29922', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }
             : { padding: '4px 10px', background: '#333', color: '#ddd', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }">
@@ -1375,7 +1374,7 @@ export default {
 
       <div v-if="loading" style="color:#888;padding:20px;text-align:center;">加载中…</div>
       <div v-else-if="viewTasks.length === 0" style="color:#888;padding:20px;text-align:center;">
-        {{ scheduleView === 'none' ? '暂无任务' : '该日程内无未完成任务 🎉' }}
+        {{ scheduleView === 'none' ? '暂无任务' : '该日程及此前无未完成任务 🎉' }}
       </div>
 
       <!-- 父任务 ID 候选（供创建/编辑表单输入提示） -->

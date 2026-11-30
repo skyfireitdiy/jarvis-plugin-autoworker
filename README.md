@@ -12,7 +12,7 @@
 - **任务模糊搜索**：任务列表顶部提供搜索框，关键词大小写不敏感，匹配任务 ID/标题/描述/标签/关键信息（任一命中即可），输入防抖 300ms 自动刷新。
 - **树状任务组织**：任务可通过 `parent_id` 挂到父任务下（支持多级嵌套）。前端按树形展示，父任务可展开/收起，并显示子任务完成进度（如 `3/5 完成`）。子任务目录仍平铺在工作目录下（ID 全局递增），不改变目录层级。
 - **按期望完成时间排序**：任务列表（前端）组内按 `due_date`（期望完成时间）升序排列，截止越早越靠前；未设置截止时间的任务排在最后。后端 `list_tasks` 也支持 `sort_by="due_date"` 按相同规则排序。
-- **日程视图（今日/本周/本月）**：列表顶部「今日 / 本周 / 本月」按钮可切换日程视图，仅显示截止日期落在对应区间内、且未完成（待执行/执行中）的任务，按截止时间升序排列；再次点击同一项恢复全部任务。区间口径：今日=今天；本周=本周一~本周日；本月=本月 1 号~月末。后端 `list_tasks` 提供 `due_on_or_before`（≤某日）与 `due_from`/`due_to`（闭区间）参数，Agent 侧 `task_manager` 同样支持，并可用便捷值 `today`/`this_week_start`/`this_week_end`/`this_month_start`/`this_month_end`。
+- **日程视图（今日/本周/本月）**：列表顶部「今日 / 本周 / 本月」按钮可切换日程视图，仅显示截止日期在对应上界及之前（累计，含所有逾期）、且未完成（待执行/执行中）的任务，按截止时间升序排列；再次点击同一项恢复全部任务。上界口径：今日=今天；本周=本周日；本月=月末。后端 `list_tasks` 提供 `due_on_or_before`（≤某日）参数，Agent 侧 `task_manager` 同样支持，并可用便捷值 `today`/`this_week_end`/`this_month_end`。
 - **实际完成时间**：任务状态切换到 `completed` 时自动记录 `completed_at`（实际完成时间），切出 `completed` 时清空；前端详情页与列表展示该时间。
 - **任务间链接**：任务可通过 `links` 关联其他任务，关联类型：`related`（相关）/ `blocked_by`（被阻塞）/ `blocks`（阻塞）/ `duplicate`（重复）。前端详情页可查看、添加、解除关联，点击可跳转。
 - **双通道执行**：
@@ -103,8 +103,8 @@ autoworker/
 - `list_tasks`：列出任务（默认扫描当前目录，或指定 workdir）；
   `tree=true` 时每项附带 `depth` / `children_count` / `child_done_count`；
   `sort_by="due_date"` 时按期望完成时间升序（无 due_date 排最后）；
-  `due_on_or_before="YYYY-MM-DD"`（或 `today`）时仅返回截止日期在该日及之前的任务（用于今日日程）；
-  `due_from`/`due_to`（`YYYY-MM-DD` 或 `this_week_start`/`this_week_end`/`this_month_start`/`this_month_end`）按截止日期闭区间过滤（用于本周/本月日程）
+  `due_on_or_before="YYYY-MM-DD"`（或 `today`）时仅返回截止日期在该日及之前的任务（用于今日/本周/本月日程的累计口径）；
+  `due_from`/`due_to`（`YYYY-MM-DD` 或 `this_week_start`/`this_week_end`/`this_month_start`/`this_month_end`）按截止日期闭区间过滤
 - `get_task`：查看单个任务（含 `children` 与子任务完成进度）
 - `create_task`：创建任务，可用 `parent_id` 指定父任务（留空为顶层任务）
 - `update_task`：更新任务详情（标题/描述/标签/截止时间/父任务）
