@@ -119,6 +119,40 @@ function todayStr() {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+// 把 Date 格式化为本地 YYYY-MM-DD（不经过 UTC，避免时区偏移）
+function fmtDateStr(d) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+// 计算日程视图的截止日期闭区间 [from, to]（YYYY-MM-DD）；"none" 返回 null。
+// - today：今天 ~ 今天
+// - week：本周一 ~ 本周日（自然周，周一为起点）
+// - month：本月 1 号 ~ 本月最后一天
+function scheduleRange(view) {
+  const now = new Date();
+  if (view === "today") {
+    const t = fmtDateStr(now);
+    return { from: t, to: t };
+  }
+  if (view === "week") {
+    const dow = (now.getDay() + 6) % 7; // 周一=0 … 周日=6
+    const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - dow);
+    const sunday = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() - dow + 6,
+    );
+    return { from: fmtDateStr(monday), to: fmtDateStr(sunday) };
+  }
+  if (view === "month") {
+    const first = new Date(now.getFullYear(), now.getMonth(), 1);
+    const last = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+    return { from: fmtDateStr(first), to: fmtDateStr(last) };
+  }
+  return null;
+}
+
 // 状态展示与排序权重
 const STATUS_LABELS = {
   pending: "待执行",
@@ -214,9 +248,10 @@ export default {
       message: "",
       // 模糊搜索关键词（空表示不过滤）
       searchQuery: "",
-      // 今日日程视图：仅显示截止日期在今天及之前、且未完成的任务
-      todayView: false,
-      // 今日日程计算用的当天日期（YYYY-MM-DD），每次刷新时更新
+      // 日程视图：none 全部 / today 今日 / week 本周 / month 本月
+      // 日程视图仅显示截止日期落在对应区间内、且未完成的任务
+      scheduleView: "none",
+      // 日程计算用的当天日期（YYYY-MM-DD），每次刷新时更新
       todayDate: todayStr(),
       // 详情/编辑
       selected: null,
@@ -244,16 +279,22 @@ export default {
     childrenMap() {
       return buildChildrenMap(this.tasks);
     },
-    // 今日日程：截止日期在今天及之前、且未完成（pending/running）的任务。
-    // 按期望完成时间升序（越早越靠前）。今日日程视图开启时列表只展示这些任务。
-    todayTasks() {
-      const today = this.todayDate || todayStr();
+    // 当前日程视图的截止日期闭区间 [from, to]；"none" 时为 null（不按日期过滤）
+    scheduleBounds() {
+      // 依赖 todayDate 以便跨天/刷新时重算
+      void this.todayDate;
+      return scheduleRange(this.scheduleView);
+    },
+    // 日程任务：截止日期落在当前日程区间内、且未完成（pending/running）的任务，
+    // 按期望完成时间升序（越早越靠前）。日程视图开启时列表只展示这些任务。
+    scheduleTasks() {
+      const bounds = this.scheduleBounds;
+      if (!bounds) return [];
       return this.tasks
         .filter((t) => {
           if (t.status !== "pending" && t.status !== "running") return false;
-          const due = (t.due_date || "").trim();
-          // due_date 可能含时间，取前 10 位日期部分做字典序比较
-          return due && due.slice(0, 10) <= today;
+          const due = (t.due_date || "").trim().slice(0, 10);
+          return due && due >= bounds.from && due <= bounds.to;
         })
         .sort((a, b) => {
           const da = (a.due_date || "").trim().slice(0, 10);
@@ -264,9 +305,9 @@ export default {
           return 0;
         });
     },
-    // 当前列表视图实际要展示的任务：今日日程开启时取 todayTasks，否则取全部 tasks
+    // 当前列表视图实际要展示的任务：日程视图开启时取 scheduleTasks，否则取全部 tasks
     viewTasks() {
-      return this.todayView ? this.todayTasks : this.tasks;
+      return this.scheduleView === "none" ? this.tasks : this.scheduleTasks;
     },
     // 树形扁平序列：按状态分组后，组内按父子层级排序（父在前、子紧随其后），
     // 组内与子树均按期望完成时间（due_date）升序，无 due_date 排最后（created_at 兜底）。
@@ -627,9 +668,10 @@ export default {
         if (!silent) this.loading = false;
       }
     },
-    // 切换「今日日程」视图：开启后列表只显示截止日期在今天及之前、且未完成的任务
-    toggleTodayView() {
-      this.todayView = !this.todayView;
+    // 设置日程视图（none/today/week/month）；再次点击同一项则回到全部。
+    // 开启后列表只显示截止日期落在对应区间内、且未完成的任务。
+    setScheduleView(view) {
+      this.scheduleView = this.scheduleView === view ? "none" : view;
       this.todayDate = todayStr();
     },
     // 搜索框输入：防抖触发刷新（避免每次按键都请求）
@@ -1284,12 +1326,20 @@ export default {
       <div style="display:flex;gap:6px;margin-bottom:10px;">
         <button @click="toggleCreate"
           style="padding:4px 10px;background:#1f6feb;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:12px;">+ 新建任务</button>
-        <button @click="toggleTodayView"
-          :title="todayView ? '显示全部任务' : '仅显示截止日期在今天及之前、且未完成的任务'"
-          :style="todayView
+      </div>
+
+      <!-- 日程视图切换：今日 / 本周 / 本月（再次点击当前项回到全部） -->
+      <div style="display:flex;gap:6px;margin-bottom:10px;">
+        <button v-for="sv in [
+            { key: 'today', label: '今日' },
+            { key: 'week', label: '本周' },
+            { key: 'month', label: '本月' },
+          ]" :key="sv.key" @click="setScheduleView(sv.key)"
+          :title="scheduleView === sv.key ? '显示全部任务' : '仅显示截止日期在' + sv.label + '、且未完成的任务'"
+          :style="scheduleView === sv.key
             ? { padding: '4px 10px', background: '#d29922', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }
             : { padding: '4px 10px', background: '#333', color: '#ddd', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }">
-          今日日程{{ todayView ? ' (' + todayTasks.length + ')' : '' }}
+          {{ sv.label }}日程{{ scheduleView === sv.key ? ' (' + scheduleTasks.length + ')' : '' }}
         </button>
       </div>
 
@@ -1325,7 +1375,7 @@ export default {
 
       <div v-if="loading" style="color:#888;padding:20px;text-align:center;">加载中…</div>
       <div v-else-if="viewTasks.length === 0" style="color:#888;padding:20px;text-align:center;">
-        {{ todayView ? '今日无到期未完成任务 🎉' : '暂无任务' }}
+        {{ scheduleView === 'none' ? '暂无任务' : '该日程内无未完成任务 🎉' }}
       </div>
 
       <!-- 父任务 ID 候选（供创建/编辑表单输入提示） -->

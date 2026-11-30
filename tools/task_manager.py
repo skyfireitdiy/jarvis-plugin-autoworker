@@ -37,6 +37,7 @@ import json
 import os
 import sys
 from datetime import datetime
+from datetime import timedelta
 from typing import Any
 from typing import Dict
 from typing import Optional
@@ -109,6 +110,37 @@ def _resolve_due_cutoff(value: Any) -> Optional[str]:
         return None
     if text.lower() == "today":
         return datetime.now().strftime("%Y-%m-%d")
+    return text[:10]
+
+
+def _resolve_due_date(value: Any) -> Optional[str]:
+    """把日期参数规范化为 YYYY-MM-DD；空返回 None。
+
+    支持便捷值（大小写不敏感）：
+    - today：今天
+    - this_week_start / this_week_end：本周一 / 本周日
+    - this_month_start / this_month_end：本月 1 号 / 本月最后一天
+    """
+    text = str(value).strip() if value else ""
+    if not text:
+        return None
+    key = text.lower()
+    now = datetime.now()
+    if key == "today":
+        return now.strftime("%Y-%m-%d")
+    if key == "this_week_start":
+        # 周一为一周起点：weekday() 周一=0
+        return (now - timedelta(days=now.weekday())).strftime("%Y-%m-%d")
+    if key == "this_week_end":
+        return (now - timedelta(days=now.weekday()) + timedelta(days=6)).strftime(
+            "%Y-%m-%d"
+        )
+    if key == "this_month_start":
+        return now.replace(day=1).strftime("%Y-%m-%d")
+    if key == "this_month_end":
+        # 下月 1 号减一天即本月最后一天
+        first_next = (now.replace(day=1) + timedelta(days=32)).replace(day=1)
+        return (first_next - timedelta(days=1)).strftime("%Y-%m-%d")
     return text[:10]
 
 
@@ -206,6 +238,21 @@ class TaskManagerTool:
                 "description": (
                     "list_tasks 过滤：仅返回 due_date 在该日期（YYYY-MM-DD）及之前的任务，"
                     "无 due_date 的任务不命中。传 today 表示今天（用于「今日日程」）。"
+                ),
+            },
+            "due_from": {
+                "type": "string",
+                "description": (
+                    "list_tasks 过滤：截止日期下界（YYYY-MM-DD，闭区间）。"
+                    "支持便捷值：today / this_week_start / this_month_start。"
+                ),
+            },
+            "due_to": {
+                "type": "string",
+                "description": (
+                    "list_tasks 过滤：截止日期上界（YYYY-MM-DD，闭区间）。"
+                    "支持便捷值：today / this_week_end / this_month_end。"
+                    "与 due_from 组合即得本周/本月日程。"
                 ),
             },
             "limit": {
@@ -333,6 +380,8 @@ class TaskManagerTool:
                     due_on_or_before=_resolve_due_cutoff(
                         args.get("due_on_or_before")
                     ),
+                    due_from=_resolve_due_date(args.get("due_from")),
+                    due_to=_resolve_due_date(args.get("due_to")),
                 )
                 return self._ok(result)
 

@@ -748,21 +748,44 @@ def _is_due_on_or_before(task: Dict[str, Any], date_str: str) -> bool:
     return due[:10] <= date_str
 
 
+def _is_due_in_range(
+    task: Dict[str, Any], due_from: Optional[str], due_to: Optional[str]
+) -> bool:
+    """判断任务 due_date 是否落在 [due_from, due_to] 闭区间内（按日期部分比较）。
+
+    due_from / due_to 为 None 表示该端不限制；无 due_date 的任务不命中。
+    """
+    due = str(task.get("due_date") or "").strip()
+    if not due:
+        return False
+    d = due[:10]
+    if due_from and d < due_from:
+        return False
+    if due_to and d > due_to:
+        return False
+    return True
+
+
 def _task_matches(
     task: Dict[str, Any],
     query: str,
     tags: Optional[List[str]],
     status: Optional[str],
     due_on_or_before: Optional[str] = None,
+    due_from: Optional[str] = None,
+    due_to: Optional[str] = None,
 ) -> bool:
     """判断任务是否命中过滤条件（各条件为「与」关系，均为空则命中）。
 
     due_on_or_before: 传入 YYYY-MM-DD 时，仅命中 due_date 在该日期及之前的任务
     （无 due_date 的任务不命中）；None 表示不按截止时间过滤。
+    due_from / due_to: 截止日期闭区间过滤（用于本周/本月日程）；None 表示该端不限。
     """
     if status and str(task.get("status", "")) != status:
         return False
     if due_on_or_before and not _is_due_on_or_before(task, due_on_or_before):
+        return False
+    if (due_from or due_to) and not _is_due_in_range(task, due_from, due_to):
         return False
     if tags:
         task_tags = {str(t) for t in (task.get("tags") or [])}
@@ -812,6 +835,8 @@ def list_tasks(
     tree: bool = False,
     sort_by: Optional[str] = None,
     due_on_or_before: Optional[str] = None,
+    due_from: Optional[str] = None,
+    due_to: Optional[str] = None,
 ) -> Dict[str, Any]:
     """列出后端工作目录下的任务（默认按 id 升序），支持过滤与分页。
 
@@ -828,6 +853,8 @@ def list_tasks(
       （due_date）升序，无 due_date 的任务排最后（用 created_at 兜底保持稳定）。
     - due_on_or_before: 传入 YYYY-MM-DD 时，仅返回 due_date 在该日期及之前的任务
       （无 due_date 的任务不命中）；None（默认）不按截止时间过滤。用于「今日日程」视图。
+    - due_from / due_to: 截止日期闭区间过滤（YYYY-MM-DD），仅返回 due_date 落在
+      [due_from, due_to] 内的任务；用于「本周/本月日程」。None 表示该端不限。
 
     返回 data 为任务列表，并附带 total/offset/limit/has_more。
     """
@@ -841,6 +868,8 @@ def list_tasks(
         return {"success": False, "error": f"无效状态: {status}"}
     tag_list = [str(t).strip() for t in (tags or []) if str(t).strip()]
     due_cutoff = str(due_on_or_before or "").strip()[:10] or None
+    due_from_n = str(due_from or "").strip()[:10] or None
+    due_to_n = str(due_to or "").strip()[:10] or None
 
     all_tasks = _scan_tasks(workdir, include_deleted=include_deleted)
     children_map = _build_children_map(all_tasks)
@@ -852,7 +881,9 @@ def list_tasks(
     matched = [
         t
         for t in all_tasks
-        if _task_matches(t, query, tag_list, status, due_cutoff)
+        if _task_matches(
+            t, query, tag_list, status, due_cutoff, due_from_n, due_to_n
+        )
     ]
     # 排序：默认 id 升序（_scan_tasks 已排好）；sort_by="due_date" 时按期望完成时间升序
     if sort_by == "due_date":

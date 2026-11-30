@@ -254,6 +254,82 @@ def test_list_tasks_due_on_or_before(workdir):
     assert len(api.list_tasks(workdir)["data"]) == 5
 
 
+def test_list_tasks_due_range(workdir):
+    """list_tasks due_from/due_to：按截止日期闭区间过滤（本周/本月日程）。"""
+    a = api.create_task(workdir=workdir, title="A", due_date="2026-10-01")["data"]["id"]
+    b = api.create_task(workdir=workdir, title="B", due_date="2026-10-15")["data"]["id"]
+    c = api.create_task(workdir=workdir, title="C", due_date="2026-10-31")["data"]["id"]
+    d = api.create_task(workdir=workdir, title="D", due_date="2026-11-01")["data"]["id"]
+    api.create_task(workdir=workdir, title="E")  # 无 due_date 不命中
+
+    # 本月（10-01 ~ 10-31，闭区间）
+    ids = {
+        t["id"]
+        for t in api.list_tasks(
+            workdir, due_from="2026-10-01", due_to="2026-10-31"
+        )["data"]
+    }
+    assert ids == {a, b, c}
+    # 仅下界
+    ids = {t["id"] for t in api.list_tasks(workdir, due_from="2026-10-15")["data"]}
+    assert ids == {b, c, d}
+    # 仅上界
+    ids = {t["id"] for t in api.list_tasks(workdir, due_to="2026-10-01")["data"]}
+    assert ids == {a}
+    # 带时间的 due_date 按日期部分比较
+    e = api.create_task(
+        workdir=workdir, title="F", due_date="2026-10-20 09:30"
+    )["data"]["id"]
+    ids = {
+        t["id"]
+        for t in api.list_tasks(
+            workdir, due_from="2026-10-20", due_to="2026-10-20"
+        )["data"]
+    }
+    assert ids == {e}
+
+
+def test_task_manager_due_range_helpers(workdir):
+    """task_manager 工具层：due_from/due_to 便捷值（this_week/this_month）解析。"""
+    import importlib.util as iu
+    from datetime import datetime, timedelta
+
+    tool_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "tools",
+        "task_manager.py",
+    )
+    spec = iu.spec_from_file_location("autoworker_task_manager_range_test", tool_path)
+    mod = iu.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    now = datetime.now()
+    monday = (now - timedelta(days=now.weekday())).strftime("%Y-%m-%d")
+    sunday = (now - timedelta(days=now.weekday()) + timedelta(days=6)).strftime(
+        "%Y-%m-%d"
+    )
+    month_start = now.replace(day=1).strftime("%Y-%m-%d")
+    assert mod._resolve_due_date("this_week_start") == monday
+    assert mod._resolve_due_date("this_week_end") == sunday
+    assert mod._resolve_due_date("this_month_start") == month_start
+    assert mod._resolve_due_date("") is None
+    assert mod._resolve_due_date("2026-10-20") == "2026-10-20"
+
+    # 端到端：本周日程只返回本周内的任务
+    tool = mod.TaskManagerTool()
+    api.create_task(workdir=workdir, title="本周内", due_date=monday)
+    api.create_task(workdir=workdir, title="很久以前", due_date="2000-01-01")
+    res = tool.execute({
+        "action": "list_tasks",
+        "workdir": workdir,
+        "due_from": "this_week_start",
+        "due_to": "this_week_end",
+    })
+    assert res["success"], res
+    titles = {t["title"] for t in json.loads(res["stdout"])["data"]}
+    assert titles == {"本周内"}
+
+
 def test_task_manager_due_on_or_before_today(workdir):
     """task_manager 工具层：due_on_or_before='today' 解析为当天日期。"""
     import importlib.util as iu
