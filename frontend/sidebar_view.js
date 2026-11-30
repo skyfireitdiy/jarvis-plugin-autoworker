@@ -226,6 +226,8 @@ export default {
       collapsedGroups: new Set(),
       // 详情页：新增关联表单
       linkForm: { target_id: "", relation: "related", note: "" },
+      // 详情页：是否展开编辑表单（标题/描述/标签/截止/父任务）
+      editing: false,
       // 详情页：当前查看的子任务（用于跳转）
       childTasks: [],
       // 节点列表与当前节点（master 恒在列）
@@ -704,12 +706,32 @@ export default {
       };
       this.message = "";
       this.error = "";
+      this.editing = false;
       this.linkForm = { target_id: "", relation: "related", note: "" };
       this.refreshChildTasks();
     },
     back() {
       this.selected = null;
       this.childTasks = [];
+      this.editing = false;
+    },
+    // 切换详情页编辑表单展开/收起；展开时用当前任务数据重置表单
+    toggleEdit() {
+      if (!this.selected) return;
+      if (this.editing) {
+        this.editing = false;
+        return;
+      }
+      const t = this.selected;
+      this.editForm = {
+        title: t.title || "",
+        description: t.description || "",
+        tags: this.tagsText(t.tags),
+        due_date: t.due_date || todayStr(),
+        parent_id: t.parent_id || "",
+      };
+      this.error = "";
+      this.editing = true;
     },
     async saveTask() {
       if (!this.selected) return;
@@ -732,6 +754,7 @@ export default {
           parent_id: (this.editForm.parent_id || "").trim(),
         }, this.nodeId);
         this.message = "已保存";
+        this.editing = false;
         await this.refresh(true);
       } catch (e) {
         this.error = String((e && e.message) || e);
@@ -1419,28 +1442,64 @@ export default {
 
     <!-- 详情视图 -->
     <div v-else>
-      <button @click="back()" style="margin-bottom:8px;padding:4px 10px;background:#333;color:#ddd;border:none;border-radius:4px;cursor:pointer;">← 返回</button>
-      <div style="display:flex;justify-content:space-between;align-items:center;">
-        <h3 style="margin:0;font-size:14px;">{{ selected.id }}</h3>
-        <span :style="{color: STATUS_COLORS[selected.status] || '#888', fontSize:'12px'}">{{ STATUS_LABELS[selected.status] || selected.status }}</span>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px;">
+        <button @click="back()" style="padding:4px 10px;background:#333;color:#ddd;border:none;border-radius:4px;cursor:pointer;">← 返回</button>
+        <button @click="toggleEdit()"
+          :style="editing
+            ? { padding: '4px 10px', background: '#333', color: '#ddd', border: 'none', borderRadius: '4px', cursor: 'pointer' }
+            : { padding: '4px 10px', background: '#1f6feb', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer' }">
+          {{ editing ? '取消编辑' : '✎ 编辑' }}
+        </button>
       </div>
-      <div style="font-size:11px;color:#888;margin:4px 0;">创建 {{ fmtDate(selected.created_at) }} · 更新 {{ fmtDate(selected.updated_at) }}</div>
-      <div v-if="selected.completed_at" style="font-size:11px;color:#3fb950;margin:4px 0;">实际完成 {{ fmtDate(selected.completed_at) }}</div>
 
-      <!-- 编辑表单 -->
-      <div style="margin:8px 0;">
+      <!-- 只读标题区 -->
+      <div v-if="!editing" style="margin-bottom:8px;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;">
+          <div style="font-size:15px;font-weight:600;line-height:1.4;word-break:break-word;">{{ selected.title }}</div>
+          <span :style="{color: STATUS_COLORS[selected.status] || '#888', fontSize:'11px', whiteSpace:'nowrap', padding:'1px 6px', border:'1px solid ' + (STATUS_COLORS[selected.status] || '#888') + '55', borderRadius:'10px'}">{{ STATUS_LABELS[selected.status] || selected.status }}</span>
+        </div>
+        <div style="font-size:11px;color:#888;margin-top:4px;">
+          <span style="color:#58a6ff;">{{ selected.id }}</span>
+          <span v-if="selected.due_date" style="color:#d29922;"> · 截止 {{ selected.due_date }}</span>
+          <span v-if="selected.completed_at" style="color:#3fb950;"> · 实际完成 {{ fmtDate(selected.completed_at) }}</span>
+        </div>
+        <div v-if="tagsText(selected.tags)" style="margin-top:4px;display:flex;flex-wrap:wrap;gap:4px;">
+          <span v-for="tg in selected.tags" :key="tg"
+            style="font-size:11px;color:#c9d1d9;background:#30363d;border-radius:10px;padding:1px 8px;">{{ tg }}</span>
+        </div>
+        <div v-if="selected.description" style="margin-top:6px;font-size:12px;color:#bbb;white-space:pre-wrap;line-height:1.5;">{{ selected.description }}</div>
+        <div style="font-size:10px;color:#666;margin-top:6px;">创建 {{ fmtDate(selected.created_at) }} · 更新 {{ fmtDate(selected.updated_at) }}</div>
+      </div>
+
+      <!-- 编辑表单（点击「编辑」展开） -->
+      <div v-else style="margin-bottom:8px;padding:8px;background:#252526;border-radius:6px;">
+        <label style="font-size:11px;color:#888;">标题</label>
         <input v-model="editForm.title" type="text" placeholder="标题（必填）"
-          style="width:100%;box-sizing:border-box;margin-bottom:6px;padding:5px 8px;background:#1e1e1e;color:#ddd;border:1px solid #444;border-radius:4px;font-size:12px;">
+          style="width:100%;box-sizing:border-box;margin:2px 0 8px;padding:5px 8px;background:#1e1e1e;color:#ddd;border:1px solid #444;border-radius:4px;font-size:12px;">
+        <label style="font-size:11px;color:#888;">描述</label>
         <textarea v-model="editForm.description" rows="4" placeholder="描述"
-          style="width:100%;box-sizing:border-box;margin-bottom:6px;padding:5px 8px;background:#1e1e1e;color:#ddd;border:1px solid #444;border-radius:4px;font-size:12px;"></textarea>
-        <input v-model="editForm.tags" type="text" placeholder="标签（逗号分隔）"
-          style="width:100%;box-sizing:border-box;margin-bottom:6px;padding:5px 8px;background:#1e1e1e;color:#ddd;border:1px solid #444;border-radius:4px;font-size:12px;">
-        <input v-model="editForm.due_date" type="date" placeholder="截止日期"
-          style="width:100%;box-sizing:border-box;margin-bottom:6px;padding:5px 8px;background:#1e1e1e;color:#ddd;border:1px solid #444;border-radius:4px;font-size:12px;">
-        <input v-model="editForm.parent_id" type="text" list="aw-task-ids" placeholder="父任务 ID（留空为顶层任务）"
-          style="width:100%;box-sizing:border-box;margin-bottom:6px;padding:5px 8px;background:#1e1e1e;color:#ddd;border:1px solid #444;border-radius:4px;font-size:12px;">
-        <button @click="saveTask" :disabled="busy"
-          style="padding:5px 12px;background:#1f6feb;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:12px;">保存</button>
+          style="width:100%;box-sizing:border-box;margin:2px 0 8px;padding:5px 8px;background:#1e1e1e;color:#ddd;border:1px solid #444;border-radius:4px;font-size:12px;resize:vertical;"></textarea>
+        <label style="font-size:11px;color:#888;">标签（逗号分隔）</label>
+        <input v-model="editForm.tags" type="text" placeholder="如 前端, 优化"
+          style="width:100%;box-sizing:border-box;margin:2px 0 8px;padding:5px 8px;background:#1e1e1e;color:#ddd;border:1px solid #444;border-radius:4px;font-size:12px;">
+        <div style="display:flex;gap:8px;">
+          <div style="flex:1;min-width:0;">
+            <label style="font-size:11px;color:#888;">截止日期</label>
+            <input v-model="editForm.due_date" type="date"
+              style="width:100%;box-sizing:border-box;margin:2px 0 8px;padding:5px 8px;background:#1e1e1e;color:#ddd;border:1px solid #444;border-radius:4px;font-size:12px;">
+          </div>
+          <div style="flex:1;min-width:0;">
+            <label style="font-size:11px;color:#888;">父任务 ID</label>
+            <input v-model="editForm.parent_id" type="text" list="aw-task-ids" placeholder="留空为顶层"
+              style="width:100%;box-sizing:border-box;margin:2px 0 8px;padding:5px 8px;background:#1e1e1e;color:#ddd;border:1px solid #444;border-radius:4px;font-size:12px;">
+          </div>
+        </div>
+        <div style="display:flex;gap:6px;">
+          <button @click="saveTask" :disabled="busy"
+            style="padding:5px 14px;background:#1f6feb;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:12px;">保存</button>
+          <button @click="editing = false"
+            style="padding:5px 12px;background:#333;color:#ddd;border:none;border-radius:4px;cursor:pointer;font-size:12px;">取消</button>
+        </div>
       </div>
 
       <!-- 父任务 / 子任务 -->
@@ -1490,29 +1549,27 @@ export default {
       <input v-model="linkForm.note" type="text" placeholder="关联说明（可选）"
         style="width:100%;box-sizing:border-box;margin-bottom:10px;padding:4px 8px;background:#1e1e1e;color:#ddd;border:1px solid #444;border-radius:4px;font-size:12px;">
 
-      <!-- 执行操作 -->
-      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
-        <button @click="createAgentForTask(selected)" :disabled="busy"
-          style="padding:5px 10px;background:#238636;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:12px;">创建 Agent 执行</button>
-        <button @click="handleInCurrentAgent(selected)"
-          style="padding:5px 10px;background:#333;color:#ddd;border:none;border-radius:4px;cursor:pointer;font-size:12px;">交给当前 Agent</button>
-      </div>
-
-      <!-- 手动兜底标记 -->
-      <div style="font-size:11px;color:#888;margin-bottom:4px;">标记状态</div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;">
-        <button v-for="s in ['pending','running','completed','abandoned']" :key="s"
-          @click="markStatus(selected, s)" :disabled="busy"
-          :style="statusBtnStyle(s)"
-          style="padding:4px 8px;background:transparent;border-radius:4px;cursor:pointer;font-size:11px;">
-          {{ STATUS_LABELS[s] }}
-        </button>
-      </div>
-
-      <!-- 危险操作 -->
-      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;">
-        <button @click="deleteTask(selected)" :disabled="busy"
-          style="padding:4px 10px;background:transparent;color:#f85149;border:1px solid #f85149;border-radius:4px;cursor:pointer;font-size:11px;">删除任务</button>
+      <!-- 操作区 -->
+      <div style="margin:12px 0;padding:8px;background:#252526;border-radius:6px;">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+          <button @click="createAgentForTask(selected)" :disabled="busy"
+            style="padding:5px 10px;background:#238636;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:12px;">创建 Agent 执行</button>
+          <button @click="handleInCurrentAgent(selected)"
+            style="padding:5px 10px;background:#333;color:#ddd;border:none;border-radius:4px;cursor:pointer;font-size:12px;">交给当前 Agent</button>
+        </div>
+        <div style="font-size:11px;color:#888;margin-bottom:4px;">标记状态</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button v-for="s in ['pending','running','completed','abandoned']" :key="s"
+            @click="markStatus(selected, s)" :disabled="busy"
+            :style="statusBtnStyle(s)"
+            style="padding:4px 8px;background:transparent;border-radius:4px;cursor:pointer;font-size:11px;">
+            {{ STATUS_LABELS[s] }}
+          </button>
+        </div>
+        <div style="margin-top:8px;padding-top:8px;border-top:1px solid #333;">
+          <button @click="deleteTask(selected)" :disabled="busy"
+            style="padding:4px 10px;background:transparent;color:#f85149;border:1px solid #f85149;border-radius:4px;cursor:pointer;font-size:11px;">删除任务</button>
+        </div>
       </div>
 
       <!-- notes -->
