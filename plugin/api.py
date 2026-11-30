@@ -731,14 +731,38 @@ def _due_sort_key(task: Dict[str, Any]) -> tuple:
     return (1, "", created)
 
 
+def _today_str() -> str:
+    """本地当天日期（YYYY-MM-DD），与 due_date 的日期部分同格式，便于字符串比较。"""
+    return datetime.now().strftime("%Y-%m-%d")
+
+
+def _is_due_on_or_before(task: Dict[str, Any], date_str: str) -> bool:
+    """判断任务是否「到期」：due_date 非空且日期部分 <= date_str（当天及之前）。
+
+    due_date 可能只含日期（2026-10-20），也可能带时间（2026-10-20 18:00 /
+    ISO 8601）；统一取前 10 位日期部分做字典序比较，避免时区解析差异。
+    """
+    due = str(task.get("due_date") or "").strip()
+    if not due:
+        return False
+    return due[:10] <= date_str
+
+
 def _task_matches(
     task: Dict[str, Any],
     query: str,
     tags: Optional[List[str]],
     status: Optional[str],
+    due_on_or_before: Optional[str] = None,
 ) -> bool:
-    """判断任务是否命中过滤条件（各条件为「与」关系，均为空则命中）。"""
+    """判断任务是否命中过滤条件（各条件为「与」关系，均为空则命中）。
+
+    due_on_or_before: 传入 YYYY-MM-DD 时，仅命中 due_date 在该日期及之前的任务
+    （无 due_date 的任务不命中）；None 表示不按截止时间过滤。
+    """
     if status and str(task.get("status", "")) != status:
+        return False
+    if due_on_or_before and not _is_due_on_or_before(task, due_on_or_before):
         return False
     if tags:
         task_tags = {str(t) for t in (task.get("tags") or [])}
@@ -787,6 +811,7 @@ def list_tasks(
     include_deleted: bool = False,
     tree: bool = False,
     sort_by: Optional[str] = None,
+    due_on_or_before: Optional[str] = None,
 ) -> Dict[str, Any]:
     """列出后端工作目录下的任务（默认按 id 升序），支持过滤与分页。
 
@@ -801,6 +826,8 @@ def list_tasks(
       默认 False 保持扁平列表。每个任务始终带 parent_id 与 children（由 parent_id 推导）。
     - sort_by: 排序方式。None（默认）按 id 升序（向后兼容）；"due_date" 按期望完成时间
       （due_date）升序，无 due_date 的任务排最后（用 created_at 兜底保持稳定）。
+    - due_on_or_before: 传入 YYYY-MM-DD 时，仅返回 due_date 在该日期及之前的任务
+      （无 due_date 的任务不命中）；None（默认）不按截止时间过滤。用于「今日日程」视图。
 
     返回 data 为任务列表，并附带 total/offset/limit/has_more。
     """
@@ -813,6 +840,7 @@ def list_tasks(
     if status is not None and status not in VALID_STATUS:
         return {"success": False, "error": f"无效状态: {status}"}
     tag_list = [str(t).strip() for t in (tags or []) if str(t).strip()]
+    due_cutoff = str(due_on_or_before or "").strip()[:10] or None
 
     all_tasks = _scan_tasks(workdir, include_deleted=include_deleted)
     children_map = _build_children_map(all_tasks)
@@ -822,7 +850,9 @@ def list_tasks(
         _attach_children(t, children_map)
 
     matched = [
-        t for t in all_tasks if _task_matches(t, query, tag_list, status)
+        t
+        for t in all_tasks
+        if _task_matches(t, query, tag_list, status, due_cutoff)
     ]
     # 排序：默认 id 升序（_scan_tasks 已排好）；sort_by="due_date" 时按期望完成时间升序
     if sort_by == "due_date":

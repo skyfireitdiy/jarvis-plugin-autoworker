@@ -232,6 +232,59 @@ def test_list_tasks_sort_by_due_date(workdir):
     assert ids_default == [a, b, c, d]
 
 
+def test_list_tasks_due_on_or_before(workdir):
+    """list_tasks due_on_or_before：仅返回 due_date 在该日期及之前的任务。"""
+    a = api.create_task(workdir=workdir, title="A", due_date="2026-10-19")["data"]["id"]
+    b = api.create_task(workdir=workdir, title="B", due_date="2026-10-20")["data"]["id"]
+    c = api.create_task(workdir=workdir, title="C", due_date="2026-10-21")["data"]["id"]
+    d = api.create_task(workdir=workdir, title="D")["data"]["id"]
+    # 带时间的 due_date 也按日期部分比较
+    e = api.create_task(
+        workdir=workdir, title="E", due_date="2026-10-20 18:00"
+    )["data"]["id"]
+
+    ids = {
+        t["id"]
+        for t in api.list_tasks(workdir, due_on_or_before="2026-10-20")["data"]
+    }
+    # A/B/E 在 10-20 及之前；C 更晚；D 无 due_date 不命中
+    assert ids == {a, b, e}
+    assert c not in ids and d not in ids
+    # 不传时不按截止时间过滤，返回全部
+    assert len(api.list_tasks(workdir)["data"]) == 5
+
+
+def test_task_manager_due_on_or_before_today(workdir):
+    """task_manager 工具层：due_on_or_before='today' 解析为当天日期。"""
+    import importlib.util as iu
+    from datetime import datetime
+
+    tool_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "tools",
+        "task_manager.py",
+    )
+    spec = iu.spec_from_file_location("autoworker_task_manager_due_test", tool_path)
+    mod = iu.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    tool = mod.TaskManagerTool()
+
+    today = datetime.now().strftime("%Y-%m-%d")
+    past = "2000-01-01"
+    future = "2999-12-31"
+    api.create_task(workdir=workdir, title="过期", due_date=past)
+    api.create_task(workdir=workdir, title="今天", due_date=today)
+    api.create_task(workdir=workdir, title="未来", due_date=future)
+    api.create_task(workdir=workdir, title="无期限")
+
+    res = tool.execute(
+        {"action": "list_tasks", "workdir": workdir, "due_on_or_before": "today"}
+    )
+    assert res["success"], res
+    titles = {t["title"] for t in json.loads(res["stdout"])["data"]}
+    assert titles == {"过期", "今天"}
+
+
 def test_list_tasks_query_search(workdir):
     """list_tasks query 模糊搜索：匹配 id/title/description/tags/notes。"""
     a = _create(workdir, "实现登录功能")

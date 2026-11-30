@@ -36,6 +36,7 @@ import importlib.util
 import json
 import os
 import sys
+from datetime import datetime
 from typing import Any
 from typing import Dict
 from typing import Optional
@@ -96,6 +97,19 @@ def _read_current_task_id(cwd: str) -> Optional[str]:
     except Exception:
         return None
     return None
+
+
+def _resolve_due_cutoff(value: Any) -> Optional[str]:
+    """把 due_on_or_before 参数规范化为 YYYY-MM-DD；空返回 None。
+
+    "today"（大小写不敏感）解析为本地当天日期，便于 Agent 直接表达「今日日程」。
+    """
+    text = str(value).strip() if value else ""
+    if not text:
+        return None
+    if text.lower() == "today":
+        return datetime.now().strftime("%Y-%m-%d")
+    return text[:10]
 
 
 def _infer_workdir(cwd: str) -> Optional[str]:
@@ -186,6 +200,13 @@ class TaskManagerTool:
                 "type": "string",
                 "enum": ["pending", "running", "completed", "abandoned"],
                 "description": "list_tasks 过滤：按任务状态精确筛选。",
+            },
+            "due_on_or_before": {
+                "type": "string",
+                "description": (
+                    "list_tasks 过滤：仅返回 due_date 在该日期（YYYY-MM-DD）及之前的任务，"
+                    "无 due_date 的任务不命中。传 today 表示今天（用于「今日日程」）。"
+                ),
             },
             "limit": {
                 "type": "integer",
@@ -309,6 +330,9 @@ class TaskManagerTool:
                     # Agent 侧默认不返回备注全文（只给 note_count），节省上下文
                     include_notes=bool(args.get("include_notes")),
                     tree=bool(args.get("tree")),
+                    due_on_or_before=_resolve_due_cutoff(
+                        args.get("due_on_or_before")
+                    ),
                 )
                 return self._ok(result)
 
