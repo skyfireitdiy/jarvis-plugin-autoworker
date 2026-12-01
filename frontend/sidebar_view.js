@@ -927,7 +927,7 @@ export default {
     openItemMenu(task, event) {
       this.menuItem = task;
       const menuWidth = 180;
-      const menuHeight = 210;
+      const menuHeight = 250;
       let left = event.clientX;
       let top = event.clientY;
       if (left + menuWidth > window.innerWidth - 8) {
@@ -1114,6 +1114,43 @@ export default {
       const res = send(this.buildTaskPrompt(task));
       if (res && res.success) {
         this.message = `已把任务 ${task.id} 的提示词发送给当前 Agent`;
+      } else {
+        this.error = "失败: " + ((res && res.error) || "发送失败");
+      }
+    },
+    // 任务「默认执行 Agent」名称：与「创建 Agent 执行该任务」时的命名约定一致
+    // （`${task.id} ${task.title}`），用于按名称匹配现有 Agent。
+    defaultAgentName(task) {
+      if (!task) return "";
+      return `${task.id || ""} ${task.title || ""}`.trim();
+    },
+    // 把任务交给「执行 Agent」：按任务默认 Agent 名称匹配现有 Agent，
+    // 匹配到则把任务提示词发送过去，匹配不到提示找不到。
+    async sendToExecutionAgent(task) {
+      this.closeItemMenu();
+      if (!task) return;
+      const name = (this.defaultAgentName(task) || "").trim();
+      if (!name) {
+        this.error = "该任务未设置执行 Agent 名称";
+        return;
+      }
+      const send =
+        typeof window !== "undefined" && window.__jarvisSendToAgentByName;
+      if (typeof send !== "function") {
+        this.error = "宿主未提供按名称发送通道，请更新 Jarvis 前端";
+        return;
+      }
+      let res;
+      try {
+        res = send(this.buildTaskPrompt(task), name);
+      } catch (e) {
+        this.error = "失败: " + String((e && e.message) || e);
+        return;
+      }
+      if (res && res.success) {
+        this.message = res.pending
+          ? `正在连接 Agent「${res.agentName || name}」并发送任务 ${task.id}…`
+          : `已把任务 ${task.id} 交给 Agent「${res.agentName || name}」`;
       } else {
         this.error = "失败: " + ((res && res.error) || "发送失败");
       }
@@ -1607,6 +1644,8 @@ export default {
         style="padding:6px 10px;font-size:12px;color:#ddd;cursor:pointer;border-radius:4px;white-space:nowrap;">在工作目录下创建 Agent</div>
       <div @click="handleInCurrentAgent(menuItem)"
         style="padding:6px 10px;font-size:12px;color:#ddd;cursor:pointer;border-radius:4px;white-space:nowrap;">交给当前 Agent{{ agentName ? '（' + agentName + '）' : '' }}</div>
+      <div @click="sendToExecutionAgent(menuItem)"
+        style="padding:6px 10px;font-size:12px;color:#ddd;cursor:pointer;border-radius:4px;white-space:nowrap;">换到执行 Agent</div>
       <div @click="markStatus(menuItem, 'completed')"
         style="padding:6px 10px;font-size:12px;color:#3fb950;cursor:pointer;border-radius:4px;white-space:nowrap;">标记完成</div>
       <div @click="markStatus(menuItem, 'abandoned')"
