@@ -1124,8 +1124,8 @@ export default {
       if (!task) return "";
       return `${task.id || ""} ${task.title || ""}`.trim();
     },
-    // 把任务交给「执行 Agent」：按任务默认 Agent 名称匹配现有 Agent，
-    // 匹配到则把任务提示词发送过去，匹配不到提示找不到。
+    // 切换到「执行 Agent」：按任务默认 Agent 名称匹配现有 Agent，
+    // 仅切换视图（不发任何提示词），匹配不到提示找不到。
     async sendToExecutionAgent(task) {
       this.closeItemMenu();
       if (!task) return;
@@ -1134,25 +1134,23 @@ export default {
         this.error = "该任务未设置执行 Agent 名称";
         return;
       }
-      const send =
-        typeof window !== "undefined" && window.__jarvisSendToAgentByName;
-      if (typeof send !== "function") {
-        this.error = "宿主未提供按名称发送通道，请更新 Jarvis 前端";
+      const switchTo =
+        typeof window !== "undefined" && window.__jarvisSwitchToAgentByName;
+      if (typeof switchTo !== "function") {
+        this.error = "宿主未提供按名称切换通道，请更新 Jarvis 前端";
         return;
       }
       let res;
       try {
-        res = send(this.buildTaskPrompt(task), name);
+        res = switchTo(name);
       } catch (e) {
         this.error = "失败: " + String((e && e.message) || e);
         return;
       }
       if (res && res.success) {
-        this.message = res.pending
-          ? `正在连接 Agent「${res.agentName || name}」并发送任务 ${task.id}…`
-          : `已把任务 ${task.id} 交给 Agent「${res.agentName || name}」`;
+        this.message = `已切换到 Agent「${res.agentName || name}」`;
       } else {
-        this.error = "失败: " + ((res && res.error) || "发送失败");
+        this.error = "失败: " + ((res && res.error) || "切换失败");
       }
     },
     statusBtnStyle(status) {
